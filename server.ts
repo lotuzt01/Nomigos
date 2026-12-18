@@ -24,6 +24,85 @@ const audioAi = new GoogleGenAI({
   httpOptions: {headers: {'User-Agent': 'aistudio-build'}},
 });
 
+let hydrogenCooldownUntil = 0;
+
+function isTransientGeminiError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err);
+  const status = (err as {status?: number})?.status;
+  return (
+    status === 503 ||
+    status === 429 ||
+    /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|temporarily/i.test(raw)
+  );
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+type InteractionCreateParams = Parameters<typeof ai.interactions.create>[0];
+type NonStreamingInteraction = Extract<
+  Awaited<ReturnType<typeof ai.interactions.create>>,
+  {output_text?: string}
+>;
+
+async function createTextInteraction(
+  params: InteractionCreateParams
+): Promise<NonStreamingInteraction> {
+  const primaryModel = 'model' in params ? params.model : 'gemini-4-hydrogen';
+  const useBackupFirst =
+    primaryModel === 'gemini-4-hydrogen' && Date.now() < hydrogenCooldownUntil;
+
+  const modelQueue =
+    primaryModel === 'gemini-4-hydrogen'
+      ? useBackupFirst
+        ? ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']
+        : ['gemini-4-hydrogen', 'gemini-3.5-flash-lite']
+      : [primaryModel];
+
+  let lastErr: unknown;
+
+  for (const modelName of modelQueue) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const nextParams = {
+          ...params,
+          model: modelName,
+          stream: false,
+        } as InteractionCreateParams;
+
+        // Omit thinking_level when falling back to gemini-3.5-flash-lite (defaults to minimal)
+        if (
+          modelName === 'gemini-3.5-flash-lite' &&
+          'generation_config' in nextParams &&
+          nextParams.generation_config &&
+          typeof nextParams.generation_config === 'object'
+        ) {
+          const restConfig = {...nextParams.generation_config};
+          delete (restConfig as {thinking_level?: unknown}).thinking_level;
+          (nextParams as {generation_config?: unknown}).generation_config = restConfig;
+        }
+
+        return (await ai.interactions.create(nextParams)) as NonStreamingInteraction;
+      } catch (err) {
+        lastErr = err;
+        if (!isTransientGeminiError(err)) {
+          throw err;
+        }
+        if (modelName === 'gemini-4-hydrogen') {
+          hydrogenCooldownUntil = Date.now() + 120_000;
+          break; // Immediately fail over to backup model without extra delay
+        }
+        if (attempt === 0) {
+          await sleep(1200);
+        }
+      }
+    }
+  }
+
+  throw lastErr;
+}
+
 function formatGeminiError(err: unknown): {status: number; message: string} {
   const raw = err instanceof Error ? err.message : String(err);
   if (/API_KEY_INVALID|PERMISSION_DENIED|403/i.test(raw)) {
@@ -31,6 +110,13 @@ function formatGeminiError(err: unknown): {status: number; message: string} {
       status: 403,
       message:
         'API key Gemini belum aktif atau tidak memiliki izin. Silakan periksa Settings > Secrets.',
+    };
+  }
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw)) {
+    return {
+      status: 503,
+      message:
+        'Server AI sedang mengalami lonjakan trafik sementara (503). Silakan coba lagi beberapa detik lagi.',
     };
   }
   if (/RESOURCE_EXHAUSTED|429/i.test(raw)) {
@@ -224,7 +310,7 @@ async function startServer() {
           ? `Buatkan naskah podcast/dialog 2 pembicara bernama "Raka" dan "Nadia" dalam ${language} tentang: "${topic}". Gaya bicara: ${tone}. Target durasi sekitar ${durationSec} detik (4-6 giliran bicara). Sertakan tanda ekspresi vokal alami secara wajar seperti <breath> atau <laugh> di tempat yang cocok.`
           : `Buatkan naskah voiceover narator tunggal yang sangat natural untuk dibacakan oleh AI dalam ${language} tentang: "${topic}". Gaya bicara: ${tone}. Target durasi sekitar ${durationSec} detik (sekitar ${Math.round(durationSec * 2.2)} kata). Tulis langsung kalimat yang siap dibaca tanpa label panggung.`;
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: prompt,
         system_instruction:
@@ -309,7 +395,7 @@ async function startServer() {
       }
 
       // Segment transcript into crisp subtitle cues + visual direction
-      const cueInteraction = await ai.interactions.create({
+      const cueInteraction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: `Pecah transkrip berikut menjadi potongan subtitle pendek (maksimal 8 kata per baris) yang terdistribusi merata sepanjang durasi audio ${durationSec.toFixed(1)} detik, dan sarankan judul singkat serta gaya visualizer yang cocok.\n\nTranskrip:\n"${transcript}"`,
         generation_config: {thinking_level: 'low'},
@@ -394,7 +480,7 @@ async function startServer() {
         text: `Kamu adalah sutradara motion graphics dan animasi sinematik. Berdasarkan arahan pengguna: "${prompt}" untuk ${sceneCount} adegan gambar, buatkan koreografi animasi video yang dramatis dalam Bahasa Indonesia (kecuali jika prompt berbahasa Inggris). Berikan arahan per adegan: gerakan kamera, intensitas (0.3-1.0), efek atmosfer, color grade, transisi, durasi (3-7 detik), judul utama singkat, dan subjudul puitis.`,
       });
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: inputContent,
         generation_config: {thinking_level: 'low'},
@@ -485,7 +571,7 @@ async function startServer() {
         return;
       }
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: [
           {
@@ -604,7 +690,7 @@ async function startServer() {
         text: `Buatkan paket publikasi media sosial siap unggah dalam ${language} untuk video dengan topik/naskah: "${topic}". Target audiens: ${audience}. Platform yang diminta: ${platforms.join(', ')}. Untuk setiap platform, buatkan judul/headline yang kuat, hook 3 detik pertama, caption siap salin yang natural, 6-8 hashtag relevan, call-to-action, dan rekomendasi jam unggah terbaik WIB.`,
       });
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: inputContent,
         generation_config: {thinking_level: 'low'},
@@ -676,7 +762,7 @@ async function startServer() {
         return;
       }
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: `Buatkan 5 ide konten video yang segar, kuat, dan layak tayang berdasarkan topik/niche: "${niche.trim()}". Format: ${format}. Gaya visual: ${visualStyle}. Bahasa keluaran: ${language}. Untuk setiap ide, berikan judul yang menarik, premis singkat, hook 3 detik pertama, sudut penceritaan, dan estimasi durasi.`,
         system_instruction:
@@ -743,7 +829,7 @@ async function startServer() {
 
       const clampedScenes = Math.min(10, Math.max(3, Number(sceneCount) || 5));
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: `Buatkan naskah storyboard video produksi lengkap sebanyak tepat ${clampedScenes} adegan (scene) untuk:
 Judul: "${(title || '').trim() || 'Buat judul terbaik otomatis'}"
@@ -858,7 +944,7 @@ Sertakan juga recommendedVoiceStyle (arahan intonasi narator) dan fullNarration 
         instruction?: string;
       };
 
-      const interaction = await ai.interactions.create({
+      const interaction = await createTextInteraction({
         model: 'gemini-4-hydrogen',
         input: `Sempurnakan image prompt untuk adegan storyboard berikut:
 Judul Adegan: ${sceneTitle || '-'}
