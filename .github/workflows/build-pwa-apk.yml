@@ -34,15 +34,27 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Configure pre-installed Android SDK
+        run: |
+          SDK_DIR="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [ ! -d "$SDK_DIR" ]; then
+            echo "Android SDK directory not found at $SDK_DIR"
+            exit 1
+          fi
+          echo "ANDROID_HOME=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "ANDROID_SDK_ROOT=$SDK_DIR" >> "$GITHUB_ENV"
+          echo "Using pre-installed Android SDK at: $SDK_DIR"
+          SDKMANAGER="$SDK_DIR/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
+          fi
 
       - name: Install dependencies
         run: |
           if [ -f package-lock.json ]; then
-            npm ci
+            npm ci --no-audit --no-fund
           else
-            npm install
+            npm install --legacy-peer-deps --no-audit --no-fund
           fi
 
       - name: Type-check TypeScript
@@ -61,11 +73,11 @@ jobs:
           test -f dist/apple-touch-icon.png
 
       - name: Install Capacitor Android tooling
-        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+        run: npm install --legacy-peer-deps --no-audit --no-fund @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
       - name: Configure Capacitor & add Android project
         run: |
-          node -e '
+          node --input-type=commonjs -e '
             const fs = require("fs");
             const cfg = {
               appId: "com.suaraframe.studio",
@@ -85,7 +97,7 @@ jobs:
 
       - name: Add microphone & media permissions to AndroidManifest
         run: |
-          node -e '
+          node --input-type=commonjs -e '
             const fs = require("fs");
             const p = "android/app/src/main/AndroidManifest.xml";
             let xml = fs.readFileSync(p, "utf8");
@@ -108,8 +120,9 @@ jobs:
       - name: Build Android APK
         run: |
           cd android
+          echo "sdk.dir=${ANDROID_HOME}" > local.properties
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleDebug --no-daemon
           cp app/build/outputs/apk/debug/app-debug.apk ../SuaraFrame-Studio.apk
           ls -lh ../SuaraFrame-Studio.apk
 
