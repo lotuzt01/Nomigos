@@ -1,6 +1,8 @@
-# SuaraFrame Studio (PWA)
+# SuaraFrame Studio (PWA & Android APK Ready)
 
-Studio kreatif gratis untuk **Audio-to-Video**, **AI Text-to-Voice**, **Image-to-Video Generator**, **AI Video Enhancer**, dan **Integrasi Media Sosial**. Aplikasi ini sudah dikonfigurasi penuh sebagai **Progressive Web App (PWA)** sehingga dapat diinstal langsung di Android/iOS/Desktop atau dikemas menjadi file **Android APK**.
+Studio kreatif gratis untuk **Storyboard AI**, **Audio-to-Video**, **AI Text-to-Voice**, **Image-to-Video Generator**, **AI Video Enhancer**, dan **Integrasi Media Sosial**.
+
+Aplikasi ini sudah terintegrasi penuh dengan **Progressive Web App (PWA)** dan **GitHub Actions** untuk verifikasi PWA otomatis serta pembuatan **Android APK**.
 
 ## Menjalankan Secara Lokal
 
@@ -17,20 +19,10 @@ npm run build
 npm start
 ```
 
-## Cara Mengubah Menjadi Android APK
+## Sinkronisasi GitHub, PWA & Otomatis Buat APK
 
-Setelah aplikasi ini disimpan ke GitHub dan dipublikasikan (HTTPS aktif):
-
-### Opsi 1: PWABuilder (Paling Cepat & Tanpa Android Studio)
-1. Buka [pwabuilder.com](https://www.pwabuilder.com).
-2. Masukkan URL HTTPS aplikasi SuaraFrame Studio Anda yang sudah live.
-3. PWABuilder akan memverifikasi Web App Manifest (`manifest.webmanifest`), Service Worker, dan ikon PNG (`192x192`, `512x512`, dan `maskable`).
-4. Pilih **Package for Stores → Android** untuk mengunduh file `.apk` / `.aab` (Trusted Web Activity) yang siap dipasang di HP Android atau diunggah ke Google Play Store.
-
-### Opsi 2: Bubblewrap CLI (Google TWA)
-```bash
-npm i -g @bubblewrap/cli
-bubblewrap init --manifest https://URL-APP-ANDA/manifest.webmanifest
-bubblewrap build
-```
-Perintah di atas menghasilkan file `app-release-signed.apk` secara otomatis.
+1. **Sinkronkan ke GitHub:** Hubungkan proyek ke repository GitHub (Public direkomendasikan agar GitHub Actions gratis tanpa batas menit; `.env` tidak akan terunggah).
+2. **Publikasikan Aplikasi (HTTPS Aktif):** Klik **Publish** untuk mendapatkan URL HTTPS aktif agar backend AI (`server.ts`) dan PWA berjalan online.
+3. **Buat APK Android Otomatis:**
+   - **Lewat GitHub Actions (Otomatis):** Buka tab **Actions → Build PWA & Android APK → Run workflow**, lalu masukkan URL HTTPS aplikasi Anda di kolom `app_url` (atau simpan sekali di **Settings → Secrets and variables → Actions → Variables → `PWA_APP_URL`** agar APK otomatis di-build setiap kali push ke `main`). Unduh file `.apk` dari bagian **Artifacts**.
+   - **Lewat PWABuilder (Tanpa CLI):** Buka [pwabuilder.com](https://www.pwabuilder.com), tempel URL HTTPS aplikasi Anda, lalu pilih **Package for Stores → Android**.

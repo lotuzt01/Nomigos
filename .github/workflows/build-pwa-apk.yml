@@ -1,0 +1,100 @@
+name: Build PWA & Android APK
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      app_url:
+        description: 'URL HTTPS aktif aplikasi (contoh: https://your-app.run.app) untuk membungkus APK Android'
+        required: false
+        type: string
+
+jobs:
+  verify-pwa:
+    name: Verify Build & PWA Assets
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Type-check TypeScript
+        run: npm run lint
+
+      - name: Build production PWA bundle
+        run: npm run build
+
+      - name: Verify PWA manifest & service worker
+        run: |
+          test -f dist/manifest.webmanifest
+          test -f dist/sw.js
+          test -f dist/pwa-192x192.png
+          test -f dist/pwa-512x512.png
+          test -f dist/pwa-maskable-512x512.png
+          test -f dist/apple-touch-icon.png
+          echo "All PWA assets verified successfully."
+
+      - name: Upload PWA dist artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: suaraframe-pwa-dist
+          path: dist/
+
+  build-android-apk:
+    name: Build Android APK (TWA)
+    needs: verify-pwa
+    if: ${{ inputs.app_url != '' || vars.PWA_APP_URL != '' }}
+    runs-on: ubuntu-latest
+    env:
+      TARGET_URL: ${{ inputs.app_url || vars.PWA_APP_URL }}
+    steps:
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Install Bubblewrap CLI
+        run: npm install -g @bubblewrap/cli
+
+      - name: Generate Android TWA project & build APK
+        run: |
+          mkdir -p twa-build
+          cd twa-build
+          MANIFEST_URL="${TARGET_URL%/}/manifest.webmanifest"
+          echo "Building APK from $MANIFEST_URL"
+          keytool -genkeypair -v \
+            -keystore android.keystore \
+            -alias suaraframe \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -storepass suaraframe123 -keypass suaraframe123 \
+            -dname "CN=SuaraFrame Studio, OU=Mobile, O=SuaraFrame, L=Jakarta, S=DKI, C=ID"
+          yes "" | bubblewrap init --manifest "$MANIFEST_URL" --directory . || true
+          if [ -f twa-manifest.json ]; then
+            bubblewrap build --skipPwaValidation
+          fi
+
+      - name: Upload Android APK artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: suaraframe-android-apk
+          path: twa-build/*.apk
+          if-no-files-found: warn
