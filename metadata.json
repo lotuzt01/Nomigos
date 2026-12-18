@@ -1,0 +1,6 @@
+{
+  "name": "SuaraFrame Studio",
+  "description": "Studio kreatif gratis untuk Audio-to-Video, AI Text-to-Voice natural, Image-to-Video generator, AI Video Enhancer, dan paket publikasi media sosial.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
