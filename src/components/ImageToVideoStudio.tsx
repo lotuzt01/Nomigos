@@ -16,6 +16,7 @@ import type {
   CameraMotion,
   ColorGradePreset,
   MotionScene,
+  StoryboardProject,
   StudioMediaAsset,
   TransitionStyle,
 } from '../types/studio';
@@ -31,6 +32,7 @@ import {
 } from '../utils/media';
 
 interface ImageToVideoStudioProps {
+  incomingStoryboard?: StoryboardProject | null;
   audioAssets: StudioMediaAsset[];
   onAssetCreated: (asset: StudioMediaAsset) => void;
   onSendToEnhancer: (asset: StudioMediaAsset) => void;
@@ -78,6 +80,7 @@ interface Particle {
 }
 
 export default function ImageToVideoStudio({
+  incomingStoryboard,
   audioAssets,
   onAssetCreated,
   onSendToEnhancer,
@@ -156,6 +159,34 @@ export default function ImageToVideoStudio({
       a: 0.25 + (i % 5) * 0.12,
     }));
   }, []);
+
+  // Load storyboard scenes automatically when sent from Storyboard AI
+  useEffect(() => {
+    if (!incomingStoryboard || incomingStoryboard.scenes.length === 0) return;
+    setAspectRatio(incomingStoryboard.aspectRatio);
+    setPrompt(`${incomingStoryboard.title}: ${incomingStoryboard.logline}`);
+    setDirectorNote(
+      `Dimuat dari Storyboard AI (${incomingStoryboard.scenes.length} adegan). Ganti gambar tiap adegan sesuai image prompt Anda.`
+    );
+    const converted: MotionScene[] = incomingStoryboard.scenes.map((sc, idx) => ({
+      id: `sb-scene-${incomingStoryboard.id}-${idx}`,
+      imageUrl: STARTER_IMAGES[idx % STARTER_IMAGES.length].url,
+      label: sc.sceneTitle,
+      motion: sc.cameraMotion || 'zoom-in',
+      intensity: 0.72,
+      duration: Math.min(8, Math.max(2.5, Number(sc.durationSec) || 4.5)),
+      atmosphere: idx % 2 === 0 ? 'golden-dust' : 'light-leak',
+      colorGrade: sc.colorGrade || 'cinematic-warm',
+      transition: 'crossfade',
+      headline: sc.sceneTitle,
+      subtext: sc.narration.slice(0, 72),
+    }));
+    setScenes(converted);
+    setSelectedSceneId(converted[0].id);
+    currentTimeRef.current = 0;
+    setCurrentTime(0);
+    setRenderedVideo(null);
+  }, [incomingStoryboard]);
 
   // Preload images into cache
   useEffect(() => {

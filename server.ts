@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express, {type Request, type Response} from 'express';
 import fs from 'fs';
+import http from 'http';
 import path from 'path';
 import {fileURLToPath} from 'url';
 import {GoogleGenAI} from '@google/genai';
@@ -655,12 +656,270 @@ async function startServer() {
     }
   });
 
+  // 8. AI Idea & Title Brainstormer (gemini-4-hydrogen)
+  app.post('/api/storyboard/ideas', async (req: Request, res: Response) => {
+    try {
+      const {
+        niche,
+        format = 'Video Pendek Vertikal (30-60 detik)',
+        visualStyle = 'Sinematik Realistis 35mm',
+        language = 'Bahasa Indonesia',
+      } = req.body as {
+        niche?: string;
+        format?: string;
+        visualStyle?: string;
+        language?: string;
+      };
+
+      if (!niche || !niche.trim()) {
+        res.status(400).json({error: 'Masukkan topik, niche, atau kata kunci terlebih dahulu.'});
+        return;
+      }
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Buatkan 5 ide konten video yang segar, kuat, dan layak tayang berdasarkan topik/niche: "${niche.trim()}". Format: ${format}. Gaya visual: ${visualStyle}. Bahasa keluaran: ${language}. Untuk setiap ide, berikan judul yang menarik, premis singkat, hook 3 detik pertama, sudut penceritaan, dan estimasi durasi.`,
+        system_instruction:
+          'Kamu adalah creative director & penulis naskah video profesional. Berikan ide orisinal, konkret, dan langsung dapat diproduksi.',
+        generation_config: {thinking_level: 'low'},
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              ideas: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    title: {type: 'string'},
+                    premise: {type: 'string'},
+                    hook3s: {type: 'string'},
+                    angle: {type: 'string'},
+                    estimatedDuration: {type: 'string'},
+                  },
+                  required: ['title', 'premise', 'hook3s', 'angle', 'estimatedDuration'],
+                },
+              },
+            },
+            required: ['ideas'],
+          },
+        },
+        store: false,
+      });
+
+      const data = parseJsonSafe(interaction.output_text, {ideas: []});
+      res.json(data);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({error: formatted.message});
+    }
+  });
+
+  // 9. AI Full Storyboard Script + Image Prompt per Scene (gemini-4-hydrogen)
+  app.post('/api/storyboard/generate', async (req: Request, res: Response) => {
+    try {
+      const {
+        title,
+        concept,
+        sceneCount = 5,
+        visualStyle = 'Sinematik Realistis 35mm',
+        aspectRatio = '9:16',
+        language = 'Bahasa Indonesia',
+      } = req.body as {
+        title?: string;
+        concept?: string;
+        sceneCount?: number;
+        visualStyle?: string;
+        aspectRatio?: string;
+        language?: string;
+      };
+
+      if ((!title || !title.trim()) && (!concept || !concept.trim())) {
+        res.status(400).json({error: 'Judul atau konsep video wajib diisi.'});
+        return;
+      }
+
+      const clampedScenes = Math.min(10, Math.max(3, Number(sceneCount) || 5));
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Buatkan naskah storyboard video produksi lengkap sebanyak tepat ${clampedScenes} adegan (scene) untuk:
+Judul: "${(title || '').trim() || 'Buat judul terbaik otomatis'}"
+Konsep/Ide: "${(concept || title || '').trim()}"
+Gaya Visual: ${visualStyle}
+Rasio Layar: ${aspectRatio}
+Bahasa Naskah: ${language}
+
+Untuk setiap adegan sertakan:
+1. sceneNumber (1..${clampedScenes})
+2. sceneTitle (judul singkat adegan)
+3. durationSec (durasi ideal dalam detik, 3-8)
+4. narration (naskah voiceover natural yang siap dibacakan AI TTS dalam ${language})
+5. visualAction (deskripsi visual & aksi di layar dalam ${language})
+6. cameraShot (jenis shot, misal Close-up, Wide Establishing, Tracking Shot)
+7. cameraMotion (pilih salah satu: zoom-in, zoom-out, pan-left, pan-right, tilt-up, drift)
+8. moodLighting (pencahayaan & nuansa warna)
+9. colorGrade (pilih salah satu: natural, cinematic-warm, moody-teal, noir, vivid)
+10. imagePromptEN (prompt gambar berbahasa Inggris yang sangat detail dan siap pakai untuk generator gambar AI: jelaskan subjek konsisten, latar, komposisi, lensa, pencahayaan, tekstur, gaya "${visualStyle}", dan format ${aspectRatio})
+11. imagePromptID (terjemahan/versi Bahasa Indonesia dari prompt gambar tersebut)
+
+Sertakan juga recommendedVoiceStyle (arahan intonasi narator) dan fullNarration (gabungan naskah mengalir).`,
+        system_instruction:
+          'Kamu adalah sutradara storyboard dan prompt engineer visual kelas dunia. Pastikan konsistensi karakter, warna, dan gaya visual antar adegan.',
+        generation_config: {thinking_level: 'low'},
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              title: {type: 'string'},
+              logline: {type: 'string'},
+              recommendedVoiceStyle: {type: 'string'},
+              fullNarration: {type: 'string'},
+              scenes: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  properties: {
+                    sceneNumber: {type: 'integer'},
+                    sceneTitle: {type: 'string'},
+                    durationSec: {type: 'number'},
+                    narration: {type: 'string'},
+                    visualAction: {type: 'string'},
+                    cameraShot: {type: 'string'},
+                    cameraMotion: {
+                      type: 'string',
+                      enum: ['zoom-in', 'zoom-out', 'pan-left', 'pan-right', 'tilt-up', 'drift'],
+                    },
+                    moodLighting: {type: 'string'},
+                    colorGrade: {
+                      type: 'string',
+                      enum: ['natural', 'cinematic-warm', 'moody-teal', 'noir', 'vivid'],
+                    },
+                    imagePromptEN: {type: 'string'},
+                    imagePromptID: {type: 'string'},
+                  },
+                  required: [
+                    'sceneNumber',
+                    'sceneTitle',
+                    'durationSec',
+                    'narration',
+                    'visualAction',
+                    'cameraShot',
+                    'cameraMotion',
+                    'moodLighting',
+                    'colorGrade',
+                    'imagePromptEN',
+                    'imagePromptID',
+                  ],
+                },
+              },
+            },
+            required: ['title', 'logline', 'recommendedVoiceStyle', 'fullNarration', 'scenes'],
+          },
+        },
+        store: false,
+      });
+
+      const storyboard = parseJsonSafe(interaction.output_text, {
+        title: title || 'Storyboard Studio',
+        logline: concept || '',
+        recommendedVoiceStyle: 'Natural, hangat, dan ekspresif',
+        fullNarration: '',
+        scenes: [],
+      });
+
+      res.json(storyboard);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({error: formatted.message});
+    }
+  });
+
+  // 10. Per-Scene Image Prompt Refiner (gemini-4-hydrogen)
+  app.post('/api/storyboard/refine-prompt', async (req: Request, res: Response) => {
+    try {
+      const {
+        sceneTitle,
+        narration,
+        visualAction,
+        visualStyle = 'Sinematik Realistis 35mm',
+        aspectRatio = '9:16',
+        instruction = 'Tingkatkan detail sinematik, pencahayaan, dan komposisi kamera',
+      } = req.body as {
+        sceneTitle?: string;
+        narration?: string;
+        visualAction?: string;
+        visualStyle?: string;
+        aspectRatio?: string;
+        instruction?: string;
+      };
+
+      const interaction = await ai.interactions.create({
+        model: 'gemini-4-hydrogen',
+        input: `Sempurnakan image prompt untuk adegan storyboard berikut:
+Judul Adegan: ${sceneTitle || '-'}
+Narasi: ${narration || '-'}
+Visual: ${visualAction || '-'}
+Gaya Visual: ${visualStyle}
+Rasio: ${aspectRatio}
+Arahan Tambahan: ${instruction}
+
+Hasilkan imagePromptEN (bahasa Inggris ultra-detail siap pakai untuk AI image generator) dan imagePromptID (versi Bahasa Indonesia), serta rekomendasi cameraShot dan moodLighting.`,
+        generation_config: {thinking_level: 'low'},
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: {
+            type: 'object',
+            properties: {
+              imagePromptEN: {type: 'string'},
+              imagePromptID: {type: 'string'},
+              cameraShot: {type: 'string'},
+              moodLighting: {type: 'string'},
+            },
+            required: ['imagePromptEN', 'imagePromptID', 'cameraShot', 'moodLighting'],
+          },
+        },
+        store: false,
+      });
+
+      const refined = parseJsonSafe(interaction.output_text, {
+        imagePromptEN: '',
+        imagePromptID: '',
+        cameraShot: '',
+        moodLighting: '',
+      });
+
+      res.json(refined);
+    } catch (err) {
+      const formatted = formatGeminiError(err);
+      res.status(formatted.status).json({error: formatted.message});
+    }
+  });
+
+  const httpServer = http.createServer(app);
+
   // Mount Vite middleware in development or static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const {createServer: createViteServer} = await import('vite');
     const vite = await createViteServer({
-      server: {middlewareMode: true},
+      server: {
+        middlewareMode: true,
+        hmr: {
+          server: httpServer,
+        },
+      },
       appType: 'spa',
+    });
+    app.use((req, res, next) => {
+      if (req.method === 'GET' && (req.path === '/' || req.path.endsWith('.html'))) {
+        res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      }
+      next();
     });
     app.use(vite.middlewares);
   } else {
@@ -676,7 +935,7 @@ async function startServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`SuaraFrame Studio server listening on http://0.0.0.0:${PORT}`);
   });
 }

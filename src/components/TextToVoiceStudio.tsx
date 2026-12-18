@@ -12,10 +12,11 @@ import {
   Users,
   Volume2,
 } from 'lucide-react';
-import type {DialogueLine, StudioMediaAsset} from '../types/studio';
+import type {DialogueLine, HandoffScriptPayload, StudioMediaAsset} from '../types/studio';
 import {base64ToBlob, downloadBlob, formatTimecode, getAudioDuration} from '../utils/media';
 
 interface TextToVoiceStudioProps {
+  incomingScript?: HandoffScriptPayload | null;
   onAssetCreated: (asset: StudioMediaAsset) => void;
   onSendToAudioVideo: (asset: StudioMediaAsset) => void;
 }
@@ -47,6 +48,7 @@ const STYLE_PRESETS = [
 const VOCAL_TAGS = ['<breath>', '<laugh>', '<gasp>', '|mhm|', '|yeah|'];
 
 export default function TextToVoiceStudio({
+  incomingScript,
   onAssetCreated,
   onSendToAudioVideo,
 }: TextToVoiceStudioProps) {
@@ -94,6 +96,17 @@ export default function TextToVoiceStudio({
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const waveCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const peaksRef = useRef<number[]>([]);
+
+  useEffect(() => {
+    if (!incomingScript) return;
+    setMode('single');
+    setText(incomingScript.text);
+    if (incomingScript.style) {
+      setStyle(incomingScript.style);
+    }
+    setScriptTopic(incomingScript.title);
+    setErrorMsg(null);
+  }, [incomingScript]);
 
   // Draw static decoded waveform + live playhead
   const drawWaveform = (progressRatio: number) => {

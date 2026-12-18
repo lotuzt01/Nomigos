@@ -1,4 +1,5 @@
 export type StudioTab =
+  | 'storyboard'
   | 'audio-to-video'
   | 'text-to-voice'
   | 'image-to-video'
@@ -126,3 +127,46 @@ export interface SavedSocialPreset {
   createdAt: number;
   packages: SocialPackageItem[];
 }
+
+export interface StoryboardIdea {
+  title: string;
+  premise: string;
+  hook3s: string;
+  angle: string;
+  estimatedDuration: string;
+}
+
+export interface StoryboardScene {
+  id: string;
+  sceneNumber: number;
+  sceneTitle: string;
+  durationSec: number;
+  narration: string;
+  visualAction: string;
+  cameraShot: string;
+  cameraMotion: CameraMotion;
+  moodLighting: string;
+  colorGrade: ColorGradePreset;
+  imagePromptEN: string;
+  imagePromptID: string;
+}
+
+export interface StoryboardProject {
+  id: string;
+  title: string;
+  logline: string;
+  visualStyle: string;
+  aspectRatio: AspectRatioKey;
+  recommendedVoiceStyle: string;
+  fullNarration: string;
+  createdAt: number;
+  scenes: StoryboardScene[];
+}
+
+export interface HandoffScriptPayload {
+  id: string;
+  title: string;
+  text: string;
+  style: string;
+}
+

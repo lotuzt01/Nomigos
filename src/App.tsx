@@ -11,12 +11,19 @@ import AudioToVideoStudio from './components/AudioToVideoStudio';
 import ImageToVideoStudio from './components/ImageToVideoStudio';
 import {OfflineIndicator, PWAInstallButton} from './components/PWAInstallButton';
 import SocialMediaHub from './components/SocialMediaHub';
+import StoryboardStudio from './components/StoryboardStudio';
 import TextToVoiceStudio from './components/TextToVoiceStudio';
 import VideoEnhancerStudio from './components/VideoEnhancerStudio';
-import type {StudioMediaAsset, StudioTab} from './types/studio';
+import type {
+  HandoffScriptPayload,
+  StoryboardProject,
+  StudioMediaAsset,
+  StudioTab,
+} from './types/studio';
 import {downloadBlob, formatTimecode} from './utils/media';
 
 const NAV_ITEMS: Array<{id: StudioTab; label: string}> = [
+  {id: 'storyboard', label: 'Storyboard AI'},
   {id: 'audio-to-video', label: 'Audio ke Video'},
   {id: 'text-to-voice', label: 'Teks ke Suara'},
   {id: 'image-to-video', label: 'Gambar ke Video'},
@@ -30,6 +37,10 @@ export default function App() {
   const [binOpen, setBinOpen] = useState(false);
 
   // Seamless handoff states between studio modules
+  const [incomingScriptForTTS, setIncomingScriptForTTS] =
+    useState<HandoffScriptPayload | null>(null);
+  const [incomingStoryboardForVideo, setIncomingStoryboardForVideo] =
+    useState<StoryboardProject | null>(null);
   const [incomingAudioForVideo, setIncomingAudioForVideo] =
     useState<StudioMediaAsset | null>(null);
   const [incomingVideoForEnhancer, setIncomingVideoForEnhancer] =
@@ -48,6 +59,16 @@ export default function App() {
 
   const handleAssetCreated = (asset: StudioMediaAsset) => {
     setMediaBin((prev) => [asset, ...prev.filter((p) => p.id !== asset.id)]);
+  };
+
+  const routeScriptToTTS = (payload: HandoffScriptPayload) => {
+    setIncomingScriptForTTS(payload);
+    setActiveTab('text-to-voice');
+  };
+
+  const routeStoryboardToVideo = (project: StoryboardProject) => {
+    setIncomingStoryboardForVideo(project);
+    setActiveTab('image-to-video');
   };
 
   const routeToAudioVideo = (asset: StudioMediaAsset) => {
@@ -82,10 +103,10 @@ export default function App() {
             SuaraFrame
           </button>
 
-          {/* Zone 2: 5 single-line clean typography navigation links */}
+          {/* Zone 2: Clean single-line typography navigation links */}
           <nav
             aria-label="Navigasi Studio"
-            className="hidden md:flex items-center gap-7 text-sm font-medium"
+            className="hidden md:flex items-center gap-5 lg:gap-7 text-sm font-medium"
           >
             {NAV_ITEMS.map((item) => {
               const active = activeTab === item.id;
@@ -145,6 +166,13 @@ export default function App() {
 
       {/* Main Studio Workspace */}
       <main className="flex-1 max-w-[1440px] w-full mx-auto px-4 sm:px-6 py-6">
+        <div className={activeTab === 'storyboard' ? 'block' : 'hidden'}>
+          <StoryboardStudio
+            onSendScriptToTTS={routeScriptToTTS}
+            onSendStoryboardToVideo={routeStoryboardToVideo}
+          />
+        </div>
+
         <div className={activeTab === 'audio-to-video' ? 'block' : 'hidden'}>
           <AudioToVideoStudio
             incomingAudio={incomingAudioForVideo}
@@ -156,6 +184,7 @@ export default function App() {
 
         <div className={activeTab === 'text-to-voice' ? 'block' : 'hidden'}>
           <TextToVoiceStudio
+            incomingScript={incomingScriptForTTS}
             onAssetCreated={handleAssetCreated}
             onSendToAudioVideo={routeToAudioVideo}
           />
@@ -163,6 +192,7 @@ export default function App() {
 
         <div className={activeTab === 'image-to-video' ? 'block' : 'hidden'}>
           <ImageToVideoStudio
+            incomingStoryboard={incomingStoryboardForVideo}
             audioAssets={audioAssets}
             onAssetCreated={handleAssetCreated}
             onSendToEnhancer={routeToEnhancer}
