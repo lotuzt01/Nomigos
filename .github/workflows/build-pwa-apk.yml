@@ -6,14 +6,19 @@ on:
   workflow_dispatch:
     inputs:
       app_url:
-        description: 'URL HTTPS aktif aplikasi (contoh: https://your-app.run.app) untuk membungkus APK Android'
+        description: 'URL HTTPS hasil Publish aplikasi (agar fitur AI backend /api/* terhubung di dalam APK)'
         required: false
         type: string
 
+permissions:
+  contents: write
+
 jobs:
-  verify-pwa:
-    name: Verify Build & PWA Assets
+  build-pwa-and-apk:
+    name: Build PWA & Android APK
     runs-on: ubuntu-latest
+    env:
+      TARGET_URL: ${{ inputs.app_url || vars.PWA_APP_URL }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -22,6 +27,15 @@ jobs:
         uses: actions/setup-node@v4
         with:
           node-version: 22
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
 
       - name: Install dependencies
         run: |
@@ -45,60 +59,74 @@ jobs:
           test -f dist/pwa-512x512.png
           test -f dist/pwa-maskable-512x512.png
           test -f dist/apple-touch-icon.png
-          echo "All PWA assets verified successfully."
 
-      - name: Upload PWA dist artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: suaraframe-pwa-dist
-          path: dist/
+      - name: Install Capacitor Android tooling
+        run: npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
 
-  build-android-apk:
-    name: Build Android APK (TWA)
-    needs: verify-pwa
-    if: ${{ inputs.app_url != '' || vars.PWA_APP_URL != '' }}
-    runs-on: ubuntu-latest
-    env:
-      TARGET_URL: ${{ inputs.app_url || vars.PWA_APP_URL }}
-    steps:
-      - name: Setup Java 17
-        uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: 17
-
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 22
-
-      - name: Install Bubblewrap CLI
-        run: npm install -g @bubblewrap/cli
-
-      - name: Generate Android TWA project & build APK
+      - name: Configure Capacitor & add Android project
         run: |
-          mkdir -p twa-build
-          cd twa-build
-          MANIFEST_URL="${TARGET_URL%/}/manifest.webmanifest"
-          echo "Building APK from $MANIFEST_URL"
-          keytool -genkeypair -v \
-            -keystore android.keystore \
-            -alias suaraframe \
-            -keyalg RSA -keysize 2048 -validity 10000 \
-            -storepass suaraframe123 -keypass suaraframe123 \
-            -dname "CN=SuaraFrame Studio, OU=Mobile, O=SuaraFrame, L=Jakarta, S=DKI, C=ID"
-          yes "" | bubblewrap init --manifest "$MANIFEST_URL" --directory . || true
-          if [ -f twa-manifest.json ]; then
-            bubblewrap build --skipPwaValidation
-          fi
+          node -e '
+            const fs = require("fs");
+            const cfg = {
+              appId: "com.suaraframe.studio",
+              appName: "SuaraFrame Studio",
+              webDir: "dist",
+              android: { allowMixedContent: true }
+            };
+            if (process.env.TARGET_URL && process.env.TARGET_URL.trim()) {
+              cfg.server = {
+                url: process.env.TARGET_URL.trim().replace(/\/$/, ""),
+                cleartext: false
+              };
+            }
+            fs.writeFileSync("capacitor.config.json", JSON.stringify(cfg, null, 2));
+          '
+          npx cap add android
 
-      - name: Upload Android APK artifact
-        if: always()
+      - name: Add microphone & media permissions to AndroidManifest
+        run: |
+          node -e '
+            const fs = require("fs");
+            const p = "android/app/src/main/AndroidManifest.xml";
+            let xml = fs.readFileSync(p, "utf8");
+            const perms = [
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+              "android.permission.INTERNET"
+            ];
+            for (const perm of perms) {
+              if (!xml.includes(perm)) {
+                xml = xml.replace("<application", `<uses-permission android:name="${perm}" />\n    <application`);
+              }
+            }
+            fs.writeFileSync(p, xml);
+          '
+
+      - name: Sync PWA web assets into Android project
+        run: npx cap sync android
+
+      - name: Build Android APK
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+          cp app/build/outputs/apk/debug/app-debug.apk ../SuaraFrame-Studio.apk
+          ls -lh ../SuaraFrame-Studio.apk
+
+      - name: Upload APK as GitHub Actions Artifact
         uses: actions/upload-artifact@v4
         with:
-          name: suaraframe-android-apk
-          path: twa-build/*.apk
-          if-no-files-found: warn
+          name: SuaraFrame-Studio-APK
+          path: SuaraFrame-Studio.apk
+
+      - name: Publish direct APK download to GitHub Releases
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest-apk
+          name: SuaraFrame Studio APK (Terbaru)
+          body: |
+            File **SuaraFrame-Studio.apk** langsung siap diunduh dan dipasang di Android (tanpa perlu ekstrak zip/tar).
+
+            > Catatan: Agar seluruh fitur AI (`/api/*`) aktif di dalam APK, simpan URL HTTPS hasil **Publish** aplikasi Anda di **Settings → Secrets and variables → Actions → Variables → `PWA_APP_URL`**, lalu jalankan ulang workflow ini.
+          files: SuaraFrame-Studio.apk
+          make_latest: true
